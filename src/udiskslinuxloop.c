@@ -31,6 +31,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <unistd.h>
 
 #include <blockdev/loop.h>
 
@@ -197,6 +198,7 @@ handle_delete (UDisksLoop            *loop,
   uid_t setup_by_uid;
   UDisksBaseJob *job = NULL;
   gchar *device_file = NULL;
+  gint loop_fd = -1;
 
   object = udisks_daemon_util_dup_object (loop, &error);
   if (object == NULL)
@@ -215,6 +217,16 @@ handle_delete (UDisksLoop            *loop,
   if (!udisks_daemon_util_get_caller_uid_sync (daemon, invocation, NULL, &caller_uid, &error))
     {
       g_dbus_method_invocation_take_error (invocation, error);
+      goto out;
+    }
+
+  device_file = udisks_block_dup_device (block);
+
+  loop_fd = open (device_file, O_RDONLY | O_CLOEXEC);
+  if (loop_fd < 0)
+    {
+      g_dbus_method_invocation_return_error (invocation, UDISKS_ERROR, UDISKS_ERROR_FAILED,
+                                             "Error opening loop device %s: %m", device_file);
       goto out;
     }
 
@@ -257,9 +269,7 @@ handle_delete (UDisksLoop            *loop,
       goto out;
     }
 
-  device_file = udisks_block_dup_device (block);
-
-  if (!bd_loop_teardown (device_file, &error))
+  if (!bd_loop_teardown_from_fd (loop_fd, &error))
     {
       g_prefix_error (&error, "Error deleting '%s': ", device_file);
       udisks_simple_job_complete (UDISKS_SIMPLE_JOB (job), FALSE, error->message);
@@ -276,6 +286,8 @@ handle_delete (UDisksLoop            *loop,
   udisks_loop_complete_delete (loop, invocation);
 
  out:
+  if (loop_fd >= 0)
+    close (loop_fd);
   if (object != NULL)
     udisks_linux_block_object_release_cleanup_lock (UDISKS_LINUX_BLOCK_OBJECT (object));
   if (state != NULL)
@@ -301,6 +313,7 @@ handle_set_autoclear (UDisksLoop             *loop,
   const gchar *device_file = NULL;
   GError *error = NULL;
   uid_t caller_uid = -1;
+  gint loop_fd = -1;
 
   object = udisks_daemon_util_dup_object (loop, &error);
   if (object == NULL)
@@ -314,6 +327,16 @@ handle_set_autoclear (UDisksLoop             *loop,
   if (!udisks_daemon_util_get_caller_uid_sync (daemon, invocation, NULL, &caller_uid, &error))
     {
       g_dbus_method_invocation_take_error (invocation, error);
+      goto out;
+    }
+
+  device = udisks_linux_block_object_get_device (UDISKS_LINUX_BLOCK_OBJECT (object));
+  device_file = g_udev_device_get_device_file (device->udev_device);
+  loop_fd = open (device_file, O_RDWR | O_CLOEXEC);
+  if (loop_fd < 0)
+    {
+      g_dbus_method_invocation_return_error (invocation, UDISKS_ERROR, UDISKS_ERROR_FAILED,
+                                             "Error opening loop device %s: %m", device_file);
       goto out;
     }
 
@@ -335,9 +358,7 @@ handle_set_autoclear (UDisksLoop             *loop,
         goto out;
     }
 
-  device = udisks_linux_block_object_get_device (UDISKS_LINUX_BLOCK_OBJECT (object));
-  device_file = g_udev_device_get_device_file (device->udev_device);
-  if (!bd_loop_set_autoclear (device_file, arg_value, &error))
+  if (!bd_loop_set_autoclear_from_fd (loop_fd, arg_value, &error))
     {
       g_dbus_method_invocation_take_error (invocation, error);
       goto out;
@@ -354,6 +375,8 @@ handle_set_autoclear (UDisksLoop             *loop,
   udisks_loop_complete_set_autoclear (loop, invocation);
 
  out:
+  if (loop_fd >= 0)
+    close (loop_fd);
   g_clear_object (&device);
   g_clear_object (&object);
 
@@ -372,6 +395,7 @@ handle_set_capacity (UDisksLoop             *loop,
   const gchar *device_file = NULL;
   GError *error = NULL;
   uid_t caller_uid = -1;
+  gint loop_fd = -1;
 
   object = udisks_daemon_util_dup_object (loop, &error);
   if (object == NULL)
@@ -385,6 +409,16 @@ handle_set_capacity (UDisksLoop             *loop,
   if (!udisks_daemon_util_get_caller_uid_sync (daemon, invocation, NULL, &caller_uid, &error))
     {
       g_dbus_method_invocation_take_error (invocation, error);
+      goto out;
+    }
+
+  device = udisks_linux_block_object_get_device (UDISKS_LINUX_BLOCK_OBJECT (object));
+  device_file = g_udev_device_get_device_file (device->udev_device);
+  loop_fd = open (device_file, O_RDWR | O_CLOEXEC);
+  if (loop_fd < 0)
+    {
+      g_dbus_method_invocation_return_error (invocation, UDISKS_ERROR, UDISKS_ERROR_FAILED,
+                                             "Error opening loop device %s: %m", device_file);
       goto out;
     }
 
@@ -406,9 +440,7 @@ handle_set_capacity (UDisksLoop             *loop,
         goto out;
     }
 
-  device = udisks_linux_block_object_get_device (UDISKS_LINUX_BLOCK_OBJECT (object));
-  device_file = g_udev_device_get_device_file (device->udev_device);
-  if (!bd_loop_set_capacity (device_file, &error))
+  if (!bd_loop_set_capacity_from_fd (loop_fd, &error))
     {
       g_dbus_method_invocation_take_error (invocation, error);
       goto out;
@@ -420,6 +452,8 @@ handle_set_capacity (UDisksLoop             *loop,
   udisks_loop_complete_set_capacity (loop, invocation);
 
  out:
+  if (loop_fd >= 0)
+    close (loop_fd);
   g_clear_object (&device);
   g_clear_object (&object);
 
