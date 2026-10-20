@@ -173,6 +173,7 @@ udisks_linux_loop_update (UDisksLinuxLoop        *loop,
     {
       udisks_state_has_loop (state,
                              g_udev_device_get_device_file (device->udev_device),
+                             udisks_loop_get_backing_file (UDISKS_LOOP (loop)),
                              &setup_by_uid);
     }
   udisks_loop_set_setup_by_uid (UDISKS_LOOP (loop), setup_by_uid);
@@ -232,6 +233,7 @@ handle_delete (UDisksLoop            *loop,
 
   if (!udisks_state_has_loop (state,
                               udisks_block_get_device (block),
+                              udisks_loop_get_backing_file (loop),
                               &setup_by_uid))
     {
       setup_by_uid = -1;
