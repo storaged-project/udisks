@@ -540,6 +540,7 @@ udisks_daemon_util_setup_by_user (UDisksDaemon *daemon,
 {
   gboolean ret;
   UDisksBlock *block = NULL;
+  UDisksLoop *loop = NULL;
   UDisksPartition *partition = NULL;
   UDisksState *state;
   uid_t setup_by_user;
@@ -552,9 +553,12 @@ udisks_daemon_util_setup_by_user (UDisksDaemon *daemon,
   if (block == NULL)
     goto out;
   partition = udisks_object_get_partition (object);
+  loop = udisks_object_get_loop (object);
 
   /* loop devices */
-  if (udisks_state_has_loop (state, udisks_block_get_device (block), &setup_by_user))
+  if (udisks_state_has_loop (state, udisks_block_get_device (block),
+                             loop != NULL ? udisks_loop_get_backing_file (loop) : NULL,
+                             &setup_by_user))
     {
       if (setup_by_user == user)
         {
@@ -616,6 +620,7 @@ udisks_daemon_util_setup_by_user (UDisksDaemon *daemon,
 
  out:
   g_clear_object (&partition);
+  g_clear_object (&loop);
   g_clear_object (&block);
   return ret;
 }
