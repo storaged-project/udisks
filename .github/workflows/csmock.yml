@@ -38,7 +38,9 @@ jobs:
 
       - name: Run csmock build in the container
         run: |
-          podman exec -it ${{ env.CI_CONTAINER }} bash -c "/ci/run_csmock_tests -c /ci/copr-builder.conf -p udisks -t ${{ env.CSMOCK_TOOLS }} -r ${{ env.CSMOCK_CHROOTS }}"
+          podman exec -it ${{ env.CI_CONTAINER }} /ci/run_csmock_tests \
+            --base-url https://github.com/storaged-project/udisks \
+            -t ${{ env.CSMOCK_TOOLS }} -r ${{ env.CSMOCK_CHROOTS }}
 
       - name: Upload the csmock logs
         if: always()
