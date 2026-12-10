@@ -112,6 +112,24 @@ jobs:
   branch: master
   preserve_project: true
 
+- job: propose_downstream
+  trigger: release
+  dist_git_branches:
+    - fedora-development
+    - fedora-latest
+  actions: {}
+
+- job: koji_build
+  trigger: commit
+  dist_git_branches:
+    - fedora-development
+    - fedora-latest
+
+- job: bodhi_update
+  trigger: commit
+  dist_git_branches:
+    - fedora-branched
+
 srpm_build_deps:
  - gcc
  - make
@@ -131,3 +149,4 @@ srpm_build_deps:
 
 downstream_package_name: udisks2
 specfile_path: packaging/udisks2.spec
+upstream_tag_template: 'udisks-{version}'
