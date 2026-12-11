@@ -7,7 +7,9 @@
 %global libblockdev_version             3.6
 
 %define with_btrfs                      1
+%ifnarch %{ix86}
 %define with_lsm                        1
+%endif
 
 %define is_fedora                       0%{?rhel} == 0
 %define is_git                          %(git show > /dev/null 2>&1 && echo 1 || echo 0)
@@ -32,6 +34,7 @@ License: GPL-2.0-or-later
 URL:     https://github.com/storaged-project/udisks
 Source0: https://github.com/storaged-project/udisks/releases/download/udisks-%{version}/udisks-%{version}.tar.bz2
 
+BuildRequires: make
 BuildRequires: glib2-devel >= %{glib2_version}
 BuildRequires: gobject-introspection-devel >= %{gobject_introspection_version}
 BuildRequires: libgudev1-devel >= %{systemd_version}
@@ -74,18 +77,22 @@ Requires: dbus >= %{dbus_version}
 Requires: udev >= %{systemd_version}
 # For mount, umount, mkswap
 Requires: util-linux
+# For mkfs.ext3, mkfs.ext3, e2label
+Recommends: e2fsprogs
+# For mkfs.xfs, xfs_admin
+Recommends: xfsprogs
+# For mkfs.vfat
+Recommends: dosfstools
+# For exfat
+Recommends: exfatprogs
+# For UDF
+Recommends: udftools
 # For ejecting removable disks
-Requires: eject
+Recommends: eject
+# For utab monitor
+Requires: libmount
 # The actual polkit agent
 Requires: polkit >= %{polkit_version}
-
-
-### Filesystem tools
-Recommends: dosfstools
-Recommends: e2fsprogs
-Recommends: exfatprogs
-Recommends: udftools
-Recommends: xfsprogs
 
 # For mkntfs (not available on rhel or on ppc/ppc64) and f2fs
 %if %{is_fedora}
@@ -95,6 +102,7 @@ Recommends: nilfs-utils
 Recommends: ntfsprogs
 %endif
 %endif
+Recommends: ntfs-3g
 
 # btrfs
 %if 0%{?with_btrfs}
@@ -155,8 +163,8 @@ Provides:  libstoraged-devel = %{version}-%{release}
 Obsoletes: libstoraged-devel < %{version}-%{release}
 
 %description -n lib%{name}-devel
-This package contains the development files for the library lib%{name}, a
-dynamic library, which provides access to the udisksd daemon.
+This package contains the development files for the library lib%{name},
+a dynamic library, which provides access to the udisksd daemon.
 
 %if 0%{?with_btrfs}
 %package -n %{name}-btrfs
@@ -188,10 +196,15 @@ This package contains module for LSM configuration.
 %endif
 
 %prep
-%setup -q -n udisks-%{version}
+%autosetup -p1 -n udisks-%{version}
+rm -f src/tests/dbus-tests/config_h.py
+rm -f src/udisks-daemon-resources.{c,h}
+# default to ntfs-3g (#2182206)
+sed -i data/builtin_mount_options.conf -e 's/ntfs_drivers=ntfs3,ntfs/ntfs_drivers=ntfs,ntfs3/'
+sed -i data/builtin_mount_options.conf -e 's/exfat_defaults=uid=\$UID,gid=\$GID,iocharset=utf8,errors=remount-ro/exfat_defaults=uid=\$UID,gid=\$GID,iocharset=utf8,errors=remount-ro,sys_tz/'
 
 %build
-autoreconf -ivf
+# autoreconf -ivf
 # modules need to be explicitly enabled
 %configure            \
 %if %{with_gtk_doc}
@@ -215,6 +228,9 @@ make install DESTDIR=%{buildroot}
 %if %{with_gtk_doc} == 0
 rm -fr %{buildroot}/%{_datadir}/gtk-doc/html/udisks2
 %endif
+
+# not created if lsm is disabled
+mkdir -p %{buildroot}%{_sysconfdir}/udisks2/modules.conf.d
 
 find %{buildroot} -name \*.la -o -name \*.a | xargs rm
 
