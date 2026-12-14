@@ -1,7 +1,4 @@
-CI status
-=========
-
-<img alt="CI status" src="https://fedorapeople.org/groups/storage_apis/statuses/udisks-master.svg" width="100%" height="300ex" />
+[![Copr build status](https://copr.fedorainfracloud.org/coprs/g/storage/udisks-daily/package/udisks2/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/g/storage/udisks-daily/package/udisks2/)
 
 
 OVERVIEW
@@ -101,5 +98,3 @@ Please make sure to read CONTRIBUTING before opening a pull request.
  ### Run the unit tests
 
  `./autogen.sh --enable-modules --enable-debug && make && make ci`
-
-
