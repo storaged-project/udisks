@@ -1798,6 +1798,12 @@ iterate_list (GVariant *list, node_cb visit, gpointer compare_data,
   return rc;
 }
 
+typedef struct
+{
+  const gchar *device_file;
+  const gchar *backing_file;  /* if non-NULL, the stored backing file must match too */
+} LoopMatchData;
+
 static gboolean
 _udisks_state_has_loop_list_visitor (GVariant *child,
                                      gpointer  compare_data,
@@ -1806,22 +1812,38 @@ _udisks_state_has_loop_list_visitor (GVariant *child,
   gboolean ret = FALSE;
   const gchar *iter_device_file = NULL;
   GVariant *details = NULL;
+  const LoopMatchData *match = (const LoopMatchData *) compare_data;
   uid_t *out_uid = (uid_t *) user_data;
 
   g_variant_get (child, "{&s@a{sv}}", &iter_device_file, &details);
 
-  if (g_strcmp0 (iter_device_file, ((gchar*) compare_data)) == 0)
+  if (g_strcmp0 (iter_device_file, match->device_file) == 0)
     {
-      ret = TRUE;
-      if (out_uid != NULL)
+      gboolean backing_file_matches = TRUE;
+
+      if (match->backing_file != NULL)
         {
-          GVariant *lookup_value;
-          lookup_value = lookup_asv (details, "setup-by-uid");
-          *out_uid = 0;
-          if (lookup_value != NULL)
+          GVariant *backing_file_value;
+          backing_file_value = lookup_asv (details, "backing-file");
+          backing_file_matches = backing_file_value != NULL &&
+            g_strcmp0 (g_variant_get_bytestring (backing_file_value), match->backing_file) == 0;
+          if (backing_file_value != NULL)
+            g_variant_unref (backing_file_value);
+        }
+
+      if (backing_file_matches)
+        {
+          ret = TRUE;
+          if (out_uid != NULL)
             {
-              *out_uid = g_variant_get_uint32 (lookup_value);
-              g_variant_unref (lookup_value);
+              GVariant *lookup_value;
+              lookup_value = lookup_asv (details, "setup-by-uid");
+              *out_uid = 0;
+              if (lookup_value != NULL)
+                {
+                  *out_uid = g_variant_get_uint32 (lookup_value);
+                  g_variant_unref (lookup_value);
+                }
             }
         }
     }
@@ -1834,19 +1856,25 @@ _udisks_state_has_loop_list_visitor (GVariant *child,
  * udisks_state_has_loop:
  * @state: A #UDisksState
  * @device_file: A loop device file.
+ * @backing_file: The current backing file of @device_file, or %NULL to match on
+ *   the device name only.
  * @out_uid: Return location for the user id who setup the loop device or %NULL.
  *
- * Checks if @device_file is set up via udisks.
+ * Checks if @device_file is set up via udisks. If @backing_file is non-%NULL, the
+ * entry is only considered a match when its recorded backing file matches
+ * @backing_file as well - this guards against loop device name reuse.
  *
  * Returns: %TRUE if set up via udisks, otherwise %FALSE or if @error is set.
  */
 gboolean
 udisks_state_has_loop (UDisksState   *state,
                        const gchar   *device_file,
+                       const gchar   *backing_file,
                        uid_t         *out_uid)
 {
   gboolean ret;
   GVariant *value;
+  LoopMatchData match = { device_file, backing_file };
 
   g_return_val_if_fail (UDISKS_IS_STATE (state), FALSE);
 
@@ -1863,7 +1891,7 @@ udisks_state_has_loop (UDisksState   *state,
    {
       ret = iterate_list (value,
                           _udisks_state_has_loop_list_visitor,
-                          (gpointer) device_file, (gpointer) out_uid);
+                          (gpointer) &match, (gpointer) out_uid);
       g_variant_unref (value);
    }
 

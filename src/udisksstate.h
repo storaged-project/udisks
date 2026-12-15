@@ -65,6 +65,7 @@ void             udisks_state_add_loop           (UDisksState   *state,
                                                   uid_t          uid);
 gboolean         udisks_state_has_loop           (UDisksState   *state,
                                                   const gchar   *device_file,
+                                                  const gchar   *backing_file,
                                                   uid_t         *out_uid);
 /* mdraid */
 void             udisks_state_add_mdraid         (UDisksState   *state,
