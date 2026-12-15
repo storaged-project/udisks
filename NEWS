@@ -1,4 +1,20 @@
 ---------------------------
+udisks 2.12.1
+---------------------------
+
+The udisks project provides a daemon, tools and libraries to access
+and manipulate disks, storage devices and technologies.
+
+This bugfix release ports loop device handling to use file descriptors
+over device paths that are prone to spoofing (CVE-2026-19567).
+
+Changes since 2.12.0:
+
+Vojtech Trefny (2):
+      udiskslinuxloop: Fix TOCTOU race in loop device operations
+      udisksstate: Also compare backing file when looking up loop devices
+
+---------------------------
 udisks 2.12.0
 ---------------------------
 

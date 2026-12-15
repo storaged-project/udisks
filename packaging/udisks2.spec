@@ -22,7 +22,7 @@
 
 Name:    udisks2
 Summary: Disk Manager
-Version: 2.12.0
+Version: 2.12.1
 %if 0%{?is_git} == 0
 Release: 1%{?dist}
 %else
@@ -329,6 +329,9 @@ fi
 %endif
 
 %changelog
+* Tue Dec 15 2026 Tomas Bzatek <tbzatek@redhat.com> - 2.12.1-1
+- Version 2.12.1
+
 * Thu Nov 12 2026 Tomas Bzatek <tbzatek@redhat.com> - 2.12.0-1
 - Version 2.12.0
 
