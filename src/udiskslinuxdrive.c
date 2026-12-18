@@ -628,6 +628,15 @@ set_connection_bus (UDisksDrive       *iface,
       sibling_id = g_strdup (g_udev_device_get_sysfs_path (parent));
       g_object_unref (parent);
       can_power_off = TRUE;
+
+      /* Don't offer to power off devices on non-removable ports */
+      parent = g_udev_device_get_parent_with_subsystem (device->udev_device, "usb", "usb_device");
+      if (parent != NULL)
+        {
+          if (g_strcmp0 (g_udev_device_get_sysfs_attr (parent, "removable"), "fixed") == 0)
+            can_power_off = FALSE;
+          g_object_unref (parent);
+        }
       goto out;
     }
 
