@@ -202,6 +202,38 @@ class UdisksEncryptedTest(udiskstestcase.UdisksTestCase):
         luks_ro = self.get_property(luks_obj, '.Block', 'ReadOnly')
         luks_ro.assertTrue()
 
+    def test_unlock_name_in_use(self):
+        disk_name = os.path.basename(self.vdevs[0])
+        disk = self.get_object('/block_devices/' + disk_name)
+
+        self._create_luks(disk, self.PASSPHRASE)
+        self.addCleanup(self._remove_luks, disk)
+        self.udev_settle()
+
+        disk.Lock(self.no_options, dbus_interface=self.iface_prefix + '.Encrypted')
+        self.udev_settle()
+
+        # another device already uses the name udisks would use for the cleartext device
+        name = 'luks-%s' % self.get_property_raw(disk, '.Block', 'IdUUID')
+        ret, out = self.run_command('dmsetup create %s --table "0 2048 zero"' % name)
+        self.assertEqual(ret, 0, out)
+        self.addCleanup(self.run_command, 'dmsetup remove %s' % name)
+        self.udev_settle()
+
+        with self.assertRaises(dbus.exceptions.DBusException) as cm:
+            disk.Unlock(self.PASSPHRASE, self.no_options,
+                        dbus_interface=self.iface_prefix + '.Encrypted')
+        self.assertEqual(cm.exception.get_dbus_name(), 'org.freedesktop.UDisks2.Error.DeviceBusy')
+
+        # the same passphrase works again once the name is free
+        ret, out = self.run_command('dmsetup remove %s' % name)
+        self.assertEqual(ret, 0, out)
+        self.udev_settle()
+
+        luks = disk.Unlock(self.PASSPHRASE, self.no_options,
+                           dbus_interface=self.iface_prefix + '.Encrypted')
+        self.assertIsNotNone(luks)
+
     def _is_ro(self, dm_name):
         dm_path = os.path.realpath("/dev/mapper/%s" % dm_name)
         dm_basename = os.path.basename(dm_path)
