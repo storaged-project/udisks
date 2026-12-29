@@ -336,6 +336,7 @@ handle_unlock (UDisksEncrypted        *encrypted,
   UDisksDaemon *daemon;
   UDisksState *state = NULL;
   gchar *name = NULL;
+  gchar *dm_path = NULL;
   UDisksObject *cleartext_object = NULL;
   UDisksBlock *cleartext_block;
   UDisksLinuxDevice *cleartext_device = NULL;
@@ -524,6 +525,23 @@ handle_unlock (UDisksEncrypted        *encrypted,
   else
     name = udisks_linux_block_make_dm_name (block);
 
+  /* Fail if the name is taken already, e.g. by a stale mapping that could not
+   * be cleaned up, because the device was unplugged while the cleartext device
+   * was still in use. Use a specific error code, so that callers don't mistake
+   * this for a wrong passphrase.
+   */
+  dm_path = g_build_filename ("/dev/mapper", name, NULL);
+  if (g_file_test (dm_path, G_FILE_TEST_EXISTS))
+    {
+      g_dbus_method_invocation_return_error (invocation,
+                                             UDISKS_ERROR,
+                                             UDISKS_ERROR_DEVICE_BUSY,
+                                             "Error unlocking %s: Device %s already exists",
+                                             udisks_block_get_device (block),
+                                             dm_path);
+      goto out;
+    }
+
   /* save old encryption type to be able to restore it */
   old_hint_encryption_type = udisks_encrypted_dup_hint_encryption_type (encrypted);
 
@@ -645,6 +663,7 @@ handle_unlock (UDisksEncrypted        *encrypted,
   g_free (crypttab_passphrase);
   g_free (crypttab_options);
   g_free (name);
+  g_free (dm_path);
   g_free (old_hint_encryption_type);
   if (keyfiles_variant)
     g_variant_unref (keyfiles_variant);
