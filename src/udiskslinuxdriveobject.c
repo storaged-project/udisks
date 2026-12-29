@@ -1137,13 +1137,14 @@ udisks_linux_drive_object_housekeeping (UDisksLinuxDriveObject  *object,
       local_error = NULL;
       if (!udisks_linux_drive_ata_refresh_smart_sync (UDISKS_LINUX_DRIVE_ATA (iface_drive_ata),
                                                       nowakeup,
+                                                      TRUE, /* housekeeping */
                                                       NULL, /* simulate_path */
                                                       cancellable,
                                                       &local_error))
         {
           if (nowakeup && g_error_matches (local_error, UDISKS_ERROR, UDISKS_ERROR_WOULD_WAKEUP))
             {
-              udisks_info ("Drive %s is in a sleep state",
+              udisks_info ("Skipping SMART refresh on %s to avoid waking the drive",
                            g_dbus_object_get_object_path (G_DBUS_OBJECT (object)));
               g_clear_error (&local_error);
             }

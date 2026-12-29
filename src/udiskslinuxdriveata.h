@@ -35,6 +35,7 @@ gboolean        udisks_linux_drive_ata_update             (UDisksLinuxDriveAta  
                                                            UDisksLinuxDriveObject  *object);
 gboolean        udisks_linux_drive_ata_refresh_smart_sync (UDisksLinuxDriveAta     *drive,
                                                            gboolean                 nowakeup,
+                                                           gboolean                 housekeeping,
                                                            const gchar             *simulate_path,
                                                            GCancellable            *cancellable,
                                                            GError                 **error);
