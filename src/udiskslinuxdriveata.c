@@ -181,6 +181,7 @@ struct _UDisksLinuxDriveAta
   gboolean     secure_erase_in_progress;
   unsigned long drive_read, drive_write;
   gboolean     standby_enabled;
+  gint         pm_check_succeeded;
 
   GMutex       object_lock;
 };
@@ -587,6 +588,7 @@ build_smart_extra_args (UDisksLinuxDevice *device)
  * udisks_linux_drive_ata_refresh_smart_sync:
  * @drive: The #UDisksLinuxDriveAta to refresh.
  * @nowakeup: If %TRUE, will not wake up the disk if asleep.
+ * @housekeeping: Whether the refresh is part of automatic housekeeping.
  * @simulate_path: If not %NULL, the path of a file with a libatasmart blob to use.
  * @cancellable: A #GCancellable or %NULL.
  * @error: Return location for error.
@@ -595,8 +597,10 @@ build_smart_extra_args (UDisksLinuxDevice *device)
  * the physical drives associated with it. The calling thread is
  * blocked until the data has been obtained.
  *
- * If @nowake is %TRUE and the disk is in a sleep state this fails
- * with %UDISKS_ERROR_WOULD_WAKEUP.
+ * With @nowakeup set, the refresh returns %UDISKS_ERROR_WOULD_WAKEUP
+ * if the disk is asleep or if standby is enabled and I/O counters are
+ * unchanged. In the latter case, housekeeping may skip the power query,
+ * delaying detection of new query errors until the next probe.
  *
  * This may only be called if @drive has been associated with a
  * #UDisksLinuxDriveObject instance.
@@ -608,6 +612,7 @@ build_smart_extra_args (UDisksLinuxDevice *device)
 gboolean
 udisks_linux_drive_ata_refresh_smart_sync (UDisksLinuxDriveAta  *drive,
                                            gboolean              nowakeup,
+                                           gboolean              housekeeping,
                                            const gchar          *simulate_path,
                                            GCancellable         *cancellable,
                                            GError              **error)
@@ -676,8 +681,22 @@ udisks_linux_drive_ata_refresh_smart_sync (UDisksLinuxDriveAta  *drive,
 
       if (drive->standby_enabled)
         noio = update_io_stats (drive, device);
+
+      /* No I/O already rules out a SMART read. Even CHECK POWER MODE can
+       * wake some drives. Keep probing after errors and on explicit requests. */
+      if (housekeeping && nowakeup && noio && g_atomic_int_get (&drive->pm_check_succeeded))
+        {
+          g_set_error_literal (error, UDISKS_ERROR, UDISKS_ERROR_WOULD_WAKEUP,
+                               "No disk activity since the previous check");
+          goto out_io;
+        }
+
       if (!udisks_ata_get_pm_state (g_udev_device_get_device_file (device->udev_device), error, &count))
-        goto out;
+        {
+          g_atomic_int_set (&drive->pm_check_succeeded, FALSE);
+          goto out;
+        }
+      g_atomic_int_set (&drive->pm_check_succeeded, TRUE);
       awake = count == 0xFF || count == 0x80;
       /* don't wake up disk unless specifically asked to */
       if (nowakeup && (!awake || noio))
@@ -904,6 +923,7 @@ handle_smart_update (UDisksDriveAta        *_drive,
   error = NULL;
   if (!udisks_linux_drive_ata_refresh_smart_sync (drive,
                                                   nowakeup,
+                                                  FALSE, /* housekeeping */
                                                   atasmart_blob,
                                                   NULL, /* cancellable */
                                                   &error))
@@ -1054,6 +1074,7 @@ handle_smart_selftest_abort (UDisksDriveAta        *_drive,
   error = NULL;
   if (!udisks_linux_drive_ata_refresh_smart_sync (drive,
                                                   FALSE, /* nowakeup */
+                                                  FALSE, /* housekeeping */
                                                   NULL,  /* blob */
                                                   NULL,  /* cancellable */
                                                   &error))
@@ -1100,6 +1121,7 @@ selftest_job_func (UDisksThreadedJob  *job,
 
       if (!udisks_linux_drive_ata_refresh_smart_sync (drive,
                                                       FALSE, /* nowakeup */
+                                                      FALSE, /* housekeeping */
                                                       NULL,  /* blob */
                                                       NULL,  /* cancellable */
                                                       error))
@@ -1172,6 +1194,7 @@ selftest_job_func (UDisksThreadedJob  *job,
             }
           if (!udisks_linux_drive_ata_refresh_smart_sync (drive,
                                                           FALSE, /* nowakeup */
+                                                          FALSE, /* housekeeping */
                                                           NULL,  /* blob */
                                                           NULL,  /* cancellable */
                                                           &c_error))
@@ -1475,6 +1498,7 @@ handle_smart_set_enabled (UDisksDriveAta        *_drive,
     {
       if (!udisks_linux_drive_ata_refresh_smart_sync (drive,
                                                       FALSE, /* nowakeup */
+                                                      FALSE, /* housekeeping */
                                                       NULL, /* simulate_path */
                                                       NULL, /* cancellable */
                                                       &error))
