@@ -50,6 +50,15 @@
 
 typedef struct _UDisksLinuxDriveObjectClass   UDisksLinuxDriveObjectClass;
 
+typedef struct
+{
+  dev_t device;
+  guint64 reads;
+  guint64 writes;
+  gint64 checked_at;
+  guint deferred;
+} SmartSample;
+
 /**
  * UDisksLinuxDriveObject:
  *
@@ -65,6 +74,7 @@ struct _UDisksLinuxDriveObject
   /* list of UDisksLinuxDevice objects for block objects */
   GList *devices;
   GMutex devices_mutex;
+  SmartSample smart_sample; /* protected by devices_mutex */
 
   /* interfaces */
   UDisksDrive *iface_drive;
@@ -1087,6 +1097,117 @@ udisks_linux_drive_object_should_include_device (GUdevClient        *client,
 
 /* ---------------------------------------------------------------------------------------------------- */
 
+/* Keep the normal cadence for unknown media and drives with their own
+ * UDisks standby policy. A SMART read can reset an external standby timer. */
+static gboolean
+can_defer_smart (UDisksLinuxDriveObject *object,
+                 UDisksDriveAta         *ata)
+{
+  UDisksDrive *drive;
+  GVariant *config;
+  gboolean configured = FALSE;
+  gboolean ret;
+  gchar *status;
+
+  if (udisks_drive_ata_get_smart_updated (ata) == 0 ||
+      udisks_drive_ata_get_smart_failing (ata) ||
+      udisks_drive_ata_get_smart_num_attributes_failing (ata) > 0 ||
+      udisks_drive_ata_get_smart_num_bad_sectors (ata) > 0)
+    return FALSE;
+
+  drive = udisks_object_get_drive (UDISKS_OBJECT (object));
+  if (drive == NULL)
+    return FALSE;
+
+  config = udisks_drive_dup_configuration (drive);
+  if (config != NULL)
+    {
+      configured = g_variant_lookup (config, "ata-pm-standby", "i", NULL);
+      g_variant_unref (config);
+    }
+
+  status = udisks_drive_ata_dup_smart_selftest_status (ata);
+  ret = !configured && udisks_drive_get_rotation_rate (drive) > 0 &&
+        g_strcmp0 (status, "inprogress") != 0;
+  g_free (status);
+  g_object_unref (drive);
+  return ret;
+}
+
+/* Read fresh kernel counters without opening the block device. */
+static gboolean
+read_smart_sample (UDisksLinuxDriveObject *object,
+                   SmartSample            *sample)
+{
+  UDisksLinuxDevice *device;
+  gchar *path;
+  gchar *contents, *cursor, *end;
+  guint64 fields[9];
+  guint i;
+  gboolean ret = FALSE;
+
+  device = udisks_linux_drive_object_get_device (object, FALSE);
+  if (device == NULL)
+    return FALSE;
+
+  sample->device = g_udev_device_get_device_number (device->udev_device);
+  path = g_build_filename (g_udev_device_get_sysfs_path (device->udev_device), "stat", NULL);
+  if (g_file_get_contents (path, &contents, NULL, NULL))
+    {
+      /* Fields 1, 5 and 9 are completed reads, completed writes and
+       * requests in flight. Ignore additional fields on newer kernels. */
+      cursor = contents;
+      for (i = 0; i < G_N_ELEMENTS (fields); i++)
+        {
+          while (g_ascii_isspace (*cursor))
+            cursor++;
+          if (!g_ascii_isdigit (*cursor))
+            break;
+          fields[i] = g_ascii_strtoull (cursor, &end, 10);
+          if (fields[i] == G_MAXUINT64 || (*end && !g_ascii_isspace (*end)))
+            break;
+          cursor = end;
+        }
+      if (i == G_N_ELEMENTS (fields) && fields[8] == 0)
+        {
+          sample->reads = fields[0];
+          sample->writes = fields[4];
+          ret = TRUE;
+        }
+      g_free (contents);
+    }
+  g_free (path);
+  g_object_unref (device);
+  return ret;
+}
+
+static gboolean
+defer_smart_check (UDisksLinuxDriveObject *object,
+                   UDisksDriveAta         *ata)
+{
+  SmartSample *last = &object->smart_sample;
+  SmartSample current;
+  gint64 now = g_get_real_time () / G_USEC_PER_SEC;
+  gboolean defer = FALSE;
+
+  if (!can_defer_smart (object, ata) || !read_smart_sample (object, &current))
+    return FALSE;
+
+  /* Skip at most five ten-minute passes. Check elapsed time as well in
+   * case a pass was delayed or the system was suspended. */
+  g_mutex_lock (&object->devices_mutex);
+  if (last->checked_at > 0 && now >= last->checked_at && now - last->checked_at < 60 * 60 &&
+      last->deferred < 5 && last->device == current.device &&
+      last->reads == current.reads && last->writes == current.writes)
+    {
+      last->deferred++;
+      defer = TRUE;
+    }
+  g_mutex_unlock (&object->devices_mutex);
+
+  return defer;
+}
+
 /**
  * udisks_linux_drive_object_housekeeping:
  * @object: A #UDisksLinuxDriveObject.
@@ -1120,10 +1241,13 @@ udisks_linux_drive_object_housekeeping (UDisksLinuxDriveObject  *object,
   iface_drive_ata = udisks_object_get_drive_ata (UDISKS_OBJECT (object));
   if (iface_drive_ata != NULL &&
       udisks_drive_ata_get_smart_supported (iface_drive_ata) &&
-      udisks_drive_ata_get_smart_enabled (iface_drive_ata))
+      udisks_drive_ata_get_smart_enabled (iface_drive_ata) &&
+      (secs_since_last == 0 || !defer_smart_check (object, iface_drive_ata)))
     {
       GError *local_error;
       gboolean nowakeup;
+      SmartSample sample = { 0 };
+      gboolean checked = TRUE;
 
       /* Wake-up only on start-up */
       nowakeup = TRUE;
@@ -1133,6 +1257,11 @@ udisks_linux_drive_object_housekeeping (UDisksLinuxDriveObject  *object,
       udisks_info ("Refreshing SMART data on %s (nowakeup=%d)",
                    g_dbus_object_get_object_path (G_DBUS_OBJECT (object)),
                    nowakeup);
+
+      /* A failed probe must be retried at the next housekeeping pass. */
+      g_mutex_lock (&object->devices_mutex);
+      object->smart_sample.checked_at = 0;
+      g_mutex_unlock (&object->devices_mutex);
 
       local_error = NULL;
       if (!udisks_linux_drive_ata_refresh_smart_sync (UDISKS_LINUX_DRIVE_ATA (iface_drive_ata),
@@ -1149,6 +1278,7 @@ udisks_linux_drive_object_housekeeping (UDisksLinuxDriveObject  *object,
             }
           else if (nowakeup && g_error_matches (local_error, UDISKS_ERROR, UDISKS_ERROR_DEVICE_BUSY))
             {
+              checked = FALSE;
               /* typically because a "secure erase" operation is pending */
               udisks_info ("Drive %s is busy",
                            g_dbus_object_get_object_path (G_DBUS_OBJECT (object)));
@@ -1156,6 +1286,7 @@ udisks_linux_drive_object_housekeeping (UDisksLinuxDriveObject  *object,
             }
           else if (g_error_matches (local_error, UDISKS_ERROR, UDISKS_ERROR_CANCELLED))
             {
+              checked = FALSE;
               /* typically because the device indicates it refuses any I/O intentionally */
               udisks_info ("Drive %s is refusing any I/O intentionally",
                            g_dbus_object_get_object_path (G_DBUS_OBJECT (object)));
@@ -1167,6 +1298,15 @@ udisks_linux_drive_object_housekeeping (UDisksLinuxDriveObject  *object,
               g_propagate_prefixed_error (error, local_error, "Error updating SMART data: ");
               goto out;
             }
+        }
+
+      /* Include any I/O caused by the probe itself in the baseline. */
+      if (checked && can_defer_smart (object, iface_drive_ata) && read_smart_sample (object, &sample))
+        {
+          sample.checked_at = g_get_real_time () / G_USEC_PER_SEC;
+          g_mutex_lock (&object->devices_mutex);
+          object->smart_sample = sample;
+          g_mutex_unlock (&object->devices_mutex);
         }
     }
 
