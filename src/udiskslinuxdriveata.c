@@ -597,8 +597,10 @@ build_smart_extra_args (UDisksLinuxDevice *device)
  * the physical drives associated with it. The calling thread is
  * blocked until the data has been obtained.
  *
- * If @nowake is %TRUE and the disk is in a sleep state this fails
- * with %UDISKS_ERROR_WOULD_WAKEUP.
+ * With @nowakeup set, the refresh returns %UDISKS_ERROR_WOULD_WAKEUP
+ * if the disk is asleep or if standby is enabled and I/O counters are
+ * unchanged. In the latter case, housekeeping may skip the power query,
+ * delaying detection of new query errors until the next probe.
  *
  * This may only be called if @drive has been associated with a
  * #UDisksLinuxDriveObject instance.
@@ -686,7 +688,7 @@ udisks_linux_drive_ata_refresh_smart_sync (UDisksLinuxDriveAta  *drive,
         {
           g_set_error_literal (error, UDISKS_ERROR, UDISKS_ERROR_WOULD_WAKEUP,
                                "No disk activity since the previous check");
-          goto out;
+          goto out_io;
         }
 
       if (!udisks_ata_get_pm_state (g_udev_device_get_device_file (device->udev_device), error, &count))
